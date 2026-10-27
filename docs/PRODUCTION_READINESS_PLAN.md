@@ -1,7 +1,8 @@
 # Teiln — Production Readiness Evaluation & Plan
 
-> **Status:** Phase 0 decisions locked (2026-10-25). Next step: Phase 1.
+> **Status:** Phase 0 decisions locked (2026-10-25). Next step: Phase 1, starting at Step 0 of the implementation guide.
 > **Scope:** Review only. No application code has been changed yet.
+> **Execution:** [IMPLEMENTATION_GUIDE.md](./IMPLEMENTATION_GUIDE.md) — ordered steps, each with tests and an exit gate. Do not start a step until the previous gate is green.
 
 **Verdict:** Teiln is a **polished prototype/demo, not a production app yet**. The UI is broad and the build works, but the data, security, and billing layers are mostly simulated on the client. The biggest piece of work is **re-architecting persistence and auth around Supabase**.
 

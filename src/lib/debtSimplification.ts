@@ -1,78 +1,111 @@
 import { User, Expense, Settlement, SimplifiedDebt } from '../types';
+import { fromCents, sumCents, toCents } from './money';
 
 export interface GroupBalancesResult {
+  /** Integer cents from `calculateBalances`. Major units after `toDisplayBalances`. */
   netBalances: Record<string, number>;
   simplifiedDebts: SimplifiedDebt[];
   totalGroupSpent: number;
 }
 
+function readCents(amount: number, amountCents: number | undefined): number {
+  if (amountCents !== undefined) {
+    if (!Number.isInteger(amountCents)) {
+      throw new Error('amount_cents must be an integer');
+    }
+    return amountCents;
+  }
+  return toCents(amount);
+}
+
 /**
- * Calculates net balances and applies a greedy debt simplification algorithm
- * to minimize the number of required settlements across group members.
+ * Equal split in cents. The whole remainder goes to the payer when they are in
+ * the member list, otherwise to the first member. Shares are never negative.
+ */
+function splitAcrossMembers(
+  totalCents: number,
+  memberIds: readonly string[],
+  payerId: string,
+): Array<{ userId: string; cents: number }> {
+  if (memberIds.length === 0 || totalCents === 0) {
+    return memberIds.map((userId) => ({ userId, cents: 0 }));
+  }
+  const base = Math.trunc(totalCents / memberIds.length);
+  const remainder = totalCents - base * memberIds.length;
+  const recipient = memberIds.includes(payerId) ? payerId : memberIds[0];
+  return memberIds.map((userId) => ({
+    userId,
+    cents: base + (userId === recipient ? remainder : 0),
+  }));
+}
+
+function expenseShares(
+  exp: Expense,
+  memberIds: readonly string[],
+): Array<{ userId: string; cents: number }> {
+  const total = readCents(exp.amount, exp.amount_cents);
+  if (exp.splits && exp.splits.length > 0) {
+    const parts = exp.splits.map((split) => ({
+      userId: split.user_id,
+      cents: readCents(split.amount, split.amount_cents),
+    }));
+    const diff = total - sumCents(parts.map((part) => part.cents));
+    if (diff !== 0 && parts.length > 0) {
+      const payerIndex = parts.findIndex((part) => part.userId === exp.paid_by_user_id);
+      parts[payerIndex >= 0 ? payerIndex : 0].cents += diff;
+    }
+    return parts;
+  }
+  return splitAcrossMembers(total, memberIds, exp.paid_by_user_id);
+}
+
+/**
+ * Net balances and a greedy settlement list, computed entirely in integer cents.
+ * A balance is settled only at 0 cents. Call `toDisplayBalances` before rendering.
  */
 export function calculateBalances(
   memberIds: string[],
   expenses: Expense[],
   settlements: Settlement[],
-  usersMap: Record<string, User>
+  usersMap: Record<string, User>,
 ): GroupBalancesResult {
   const netBalances: Record<string, number> = {};
 
-  // Initialize all members with 0 net balance
   for (const id of memberIds) {
     netBalances[id] = 0;
   }
 
   let totalGroupSpent = 0;
 
-  // Process expenses
   for (const exp of expenses) {
-    totalGroupSpent += exp.amount;
+    const total = readCents(exp.amount, exp.amount_cents);
+    totalGroupSpent += total;
 
-    // The person who paid is credited the full amount
     if (netBalances[exp.paid_by_user_id] === undefined) {
       netBalances[exp.paid_by_user_id] = 0;
     }
-    netBalances[exp.paid_by_user_id] += exp.amount;
+    netBalances[exp.paid_by_user_id] += total;
 
-    // Each member included in splits is debited their share
-    if (exp.splits && exp.splits.length > 0) {
-      for (const split of exp.splits) {
-        if (netBalances[split.user_id] === undefined) {
-          netBalances[split.user_id] = 0;
-        }
-        netBalances[split.user_id] -= split.amount;
+    for (const share of expenseShares(exp, memberIds)) {
+      if (netBalances[share.userId] === undefined) {
+        netBalances[share.userId] = 0;
       }
-    } else {
-      // Fallback: split equally among all members if splits array missing
-      const perPerson = exp.amount / (memberIds.length || 1);
-      for (const id of memberIds) {
-        netBalances[id] -= perPerson;
-      }
+      netBalances[share.userId] -= share.cents;
     }
   }
 
-  // Process settlements
-  for (const s of settlements) {
-    if (netBalances[s.payer_id] === undefined) {
-      netBalances[s.payer_id] = 0;
+  for (const settlement of settlements) {
+    const amount = readCents(settlement.amount, settlement.amount_cents);
+    if (netBalances[settlement.payer_id] === undefined) {
+      netBalances[settlement.payer_id] = 0;
     }
-    if (netBalances[s.receiver_id] === undefined) {
-      netBalances[s.receiver_id] = 0;
+    if (netBalances[settlement.receiver_id] === undefined) {
+      netBalances[settlement.receiver_id] = 0;
     }
-    // Payer sent money -> their balance improves (less debt or more credit)
-    netBalances[s.payer_id] += s.amount;
-    // Receiver got money -> their credit decreases
-    netBalances[s.receiver_id] -= s.amount;
+    netBalances[settlement.payer_id] += amount;
+    netBalances[settlement.receiver_id] -= amount;
   }
 
-  // Round balances to 2 decimal places to avoid floating point precision artifacts
-  for (const id of Object.keys(netBalances)) {
-    netBalances[id] = Math.round(netBalances[id] * 100) / 100;
-  }
-
-  // Debt Simplification (Minimizing transactions)
-  // Split into debtors (< -0.01) and creditors (> 0.01)
   interface BalanceNode {
     id: string;
     amount: number;
@@ -82,45 +115,42 @@ export function calculateBalances(
   const creditors: BalanceNode[] = [];
 
   for (const [id, net] of Object.entries(netBalances)) {
-    if (net < -0.01) {
-      debtors.push({ id, amount: -net }); // amount owed (positive)
-    } else if (net > 0.01) {
-      creditors.push({ id, amount: net }); // amount due to receive
+    if (net < 0) {
+      debtors.push({ id, amount: -net });
+    } else if (net > 0) {
+      creditors.push({ id, amount: net });
     }
   }
 
-  // Greedily match the largest debtor with the largest creditor
   const simplifiedDebts: SimplifiedDebt[] = [];
 
   while (debtors.length > 0 && creditors.length > 0) {
-    // Sort debtors descending (largest debt first)
     debtors.sort((a, b) => b.amount - a.amount);
-    // Sort creditors descending (largest credit first)
     creditors.sort((a, b) => b.amount - a.amount);
 
     const debtor = debtors[0];
     const creditor = creditors[0];
-
-    const paymentAmount = Math.min(debtor.amount, creditor.amount);
-    const roundedPayment = Math.round(paymentAmount * 100) / 100;
-
-    if (roundedPayment > 0.009) {
-      simplifiedDebts.push({
-        from_user_id: debtor.id,
-        to_user_id: creditor.id,
-        amount: roundedPayment,
-        from_user: usersMap[debtor.id],
-        to_user: usersMap[creditor.id],
-      });
+    const payment = Math.min(debtor.amount, creditor.amount);
+    if (payment === 0) {
+      break;
     }
 
-    debtor.amount -= paymentAmount;
-    creditor.amount -= paymentAmount;
+    simplifiedDebts.push({
+      from_user_id: debtor.id,
+      to_user_id: creditor.id,
+      amount: payment,
+      amount_cents: payment,
+      from_user: usersMap[debtor.id],
+      to_user: usersMap[creditor.id],
+    });
 
-    if (debtor.amount < 0.01) {
+    debtor.amount -= payment;
+    creditor.amount -= payment;
+
+    if (debtor.amount === 0) {
       debtors.shift();
     }
-    if (creditor.amount < 0.01) {
+    if (creditor.amount === 0) {
       creditors.shift();
     }
   }
@@ -128,6 +158,24 @@ export function calculateBalances(
   return {
     netBalances,
     simplifiedDebts,
-    totalGroupSpent: Math.round(totalGroupSpent * 100) / 100,
+    totalGroupSpent,
+  };
+}
+
+/** Convert a cent result back to major units for the existing UI. */
+export function toDisplayBalances(result: GroupBalancesResult): GroupBalancesResult {
+  const netBalances: Record<string, number> = {};
+  for (const [id, cents] of Object.entries(result.netBalances)) {
+    netBalances[id] = fromCents(cents);
+  }
+
+  return {
+    netBalances,
+    simplifiedDebts: result.simplifiedDebts.map((debt) => ({
+      ...debt,
+      amount: fromCents(debt.amount_cents ?? debt.amount),
+      amount_cents: debt.amount_cents ?? debt.amount,
+    })),
+    totalGroupSpent: fromCents(result.totalGroupSpent),
   };
 }

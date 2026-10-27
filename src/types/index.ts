@@ -62,7 +62,10 @@ export interface ExpenseSplit {
   id: string;
   expense_id: string;
   user_id: string;
+  /** Major units. Kept until persistence moves to cents in a later step. */
   amount: number;
+  /** Integer cents. Optional so existing localStorage rows still typecheck. */
+  amount_cents?: number;
   shares?: number;
   split_type: 'equal' | 'exact' | 'shares';
 }
@@ -71,7 +74,10 @@ export interface Expense {
   id: string;
   group_id: string;
   title: string;
+  /** Major units. Kept until persistence moves to cents in a later step. */
   amount: number;
+  /** Integer cents. Optional so existing localStorage rows still typecheck. */
+  amount_cents?: number;
   currency: CurrencyCode;
   category: ExpenseCategory;
   paid_by_user_id: string;
@@ -93,7 +99,10 @@ export interface RecurringExpense {
   id: string;
   group_id: string;
   title: string;
+  /** Major units. Kept until persistence moves to cents in a later step. */
   amount: number;
+  /** Integer cents. Optional so existing localStorage rows still typecheck. */
+  amount_cents?: number;
   currency: CurrencyCode;
   category: ExpenseCategory;
   paid_by_user_id: string;
@@ -106,6 +115,7 @@ export interface RecurringExpense {
   splits: Array<{
     user_id: string;
     amount: number;
+    amount_cents?: number;
     split_type: 'equal' | 'exact' | 'shares';
   }>;
   created_at: string;
@@ -117,7 +127,10 @@ export interface Settlement {
   group_id: string;
   payer_id: string;
   receiver_id: string;
+  /** Major units. Kept until persistence moves to cents in a later step. */
   amount: number;
+  /** Integer cents. Optional so existing localStorage rows still typecheck. */
+  amount_cents?: number;
   currency: CurrencyCode;
   date: string;
   notes?: string;
@@ -140,7 +153,9 @@ export interface Message {
 export interface SimplifiedDebt {
   from_user_id: string;
   to_user_id: string;
+  /** Major units after display conversion. Cents when read from `calculateBalances`. */
   amount: number;
+  amount_cents?: number;
   from_user?: User;
   to_user?: User;
 }
@@ -171,7 +186,10 @@ export interface SettlementRequest {
   group_id: string;
   from_user_id: string; // The debtor who needs to pay
   to_user_id: string;   // The creditor who requested settlement
+  /** Major units. Kept until persistence moves to cents in a later step. */
   amount: number;
+  /** Integer cents. Optional so existing localStorage rows still typecheck. */
+  amount_cents?: number;
   currency: CurrencyCode;
   notes?: string;
   status: 'pending' | 'settled' | 'declined';

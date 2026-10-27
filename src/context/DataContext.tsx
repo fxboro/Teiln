@@ -29,7 +29,8 @@ import {
   SEED_RECURRING_EXPENSES,
   SEED_SETTLEMENT_REQUESTS,
 } from '../data/seedData';
-import { calculateBalances, GroupBalancesResult } from '../lib/debtSimplification';
+import { calculateBalances, GroupBalancesResult, toDisplayBalances } from '../lib/debtSimplification';
+import { fromCents, toCents } from '../lib/money';
 import { useAuth } from './AuthContext';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -475,12 +476,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Active Group Balances & Debt Simplification
   const activeMemberIds = activeMembers.map(m => m.user_id);
-  const activeBalances = calculateBalances(
+  const activeBalances = toDisplayBalances(calculateBalances(
     activeMemberIds,
     activeExpenses,
     activeSettlements,
     usersMap
-  );
+  ));
 
   // Overall net balance across all user's accessible groups
   const getOverallNetBalance = () => {
@@ -503,9 +504,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     return {
-      net: Math.round(totalNet * 100) / 100,
-      owedToYou: Math.round(owedToYou * 100) / 100,
-      youOwe: Math.round(youOwe * 100) / 100,
+      net: fromCents(totalNet),
+      owedToYou: fromCents(owedToYou),
+      youOwe: fromCents(youOwe),
     };
   };
 
@@ -705,19 +706,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     recurringParentId?: string | null;
   }): Expense => {
     const expId = `exp_${Date.now()}`;
-    const newSplits: ExpenseSplit[] = data.splits.map((s, idx) => ({
-      id: `sp_${expId}_${idx}`,
-      expense_id: expId,
-      user_id: s.userId,
-      amount: Math.round(s.amount * 100) / 100,
-      split_type: s.splitType,
-    }));
+    const newSplits: ExpenseSplit[] = data.splits.map((s, idx) => {
+      const amountCents = toCents(s.amount);
+      return {
+        id: `sp_${expId}_${idx}`,
+        expense_id: expId,
+        user_id: s.userId,
+        amount: fromCents(amountCents),
+        amount_cents: amountCents,
+        split_type: s.splitType,
+      };
+    });
+    const expenseCents = toCents(data.amount);
 
     const newExpense: Expense = {
       id: expId,
       group_id: data.groupId,
       title: data.title.trim(),
-      amount: Math.round(data.amount * 100) / 100,
+      amount: fromCents(expenseCents),
+      amount_cents: expenseCents,
       currency: activeGroup?.base_currency || 'USD',
       category: data.category,
       paid_by_user_id: data.paidByUserId,
@@ -811,21 +818,27 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     triggerFirstNow?: boolean;
   }): RecurringExpense => {
     const id = `rec_${Date.now()}`;
-    const nextRun = data.triggerFirstNow 
+    const nextRun = data.triggerFirstNow
       ? calculateNextRunDate(data.startDate, data.frequency)
       : data.startDate;
 
-    const mappedSplits = data.splits.map(s => ({
-      user_id: s.userId,
-      amount: s.amount,
-      split_type: s.splitType,
-    }));
+    const mappedSplits = data.splits.map(s => {
+      const amountCents = toCents(s.amount);
+      return {
+        user_id: s.userId,
+        amount: fromCents(amountCents),
+        amount_cents: amountCents,
+        split_type: s.splitType,
+      };
+    });
+    const recurringCents = toCents(data.amount);
 
     const newRec: RecurringExpense = {
       id,
       group_id: data.groupId,
       title: data.title.trim(),
-      amount: Math.round(data.amount * 100) / 100,
+      amount: fromCents(recurringCents),
+      amount_cents: recurringCents,
       currency: activeGroup?.base_currency || 'USD',
       category: data.category,
       paid_by_user_id: data.paidByUserId,
@@ -929,21 +942,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     dueItems.forEach(r => {
       const expId = `exp_rec_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-      const nextRun = calculateNextRunDate(r.next_run_date, r.frequency);
-
-      const newSplits: ExpenseSplit[] = r.splits.map((s, idx) => ({
-        id: `sp_${expId}_${idx}`,
-        expense_id: expId,
-        user_id: s.user_id,
-        amount: Math.round(s.amount * 100) / 100,
-        split_type: s.split_type,
-      }));
+      const newSplits: ExpenseSplit[] = r.splits.map((s, idx) => {
+        const amountCents = s.amount_cents ?? toCents(s.amount);
+        return {
+          id: `sp_${expId}_${idx}`,
+          expense_id: expId,
+          user_id: s.user_id,
+          amount: fromCents(amountCents),
+          amount_cents: amountCents,
+          split_type: s.split_type,
+        };
+      });
+      const recurringCents = r.amount_cents ?? toCents(r.amount);
 
       const newExp: Expense = {
         id: expId,
         group_id: r.group_id,
         title: r.title,
-        amount: r.amount,
+        amount: fromCents(recurringCents),
+        amount_cents: recurringCents,
         currency: r.currency,
         category: r.category,
         paid_by_user_id: r.paid_by_user_id,
@@ -1001,12 +1018,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     amount: number;
     notes?: string;
   }): Settlement => {
+    const settlementCents = toCents(data.amount);
     const newSettlement: Settlement = {
       id: `stl_${Date.now()}`,
       group_id: data.groupId,
       payer_id: data.payerId,
       receiver_id: data.receiverId,
-      amount: Math.round(data.amount * 100) / 100,
+      amount: fromCents(settlementCents),
+      amount_cents: settlementCents,
       currency: activeGroup?.base_currency || 'USD',
       date: new Date().toISOString().split('T')[0],
       notes: data.notes,
@@ -1068,13 +1087,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const targetGroup = groups.find(g => g.id === data.groupId);
     const currency = targetGroup?.base_currency || 'USD';
     const currencySymbol = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$';
+    const requestCents = toCents(data.amount);
 
     const newRequest: SettlementRequest = {
       id: `req_${Date.now()}`,
       group_id: data.groupId,
       from_user_id: data.fromUserId,
       to_user_id: data.toUserId,
-      amount: Math.round(data.amount * 100) / 100,
+      amount: fromCents(requestCents),
+      amount_cents: requestCents,
       currency,
       notes: data.notes,
       status: 'pending',
@@ -1534,7 +1555,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // 3. Reassign settlements
     setSettlements(prev => prev.map(stl => {
-      let updated = { ...stl };
+      const updated = { ...stl };
       if (stl.payer_id === guestUserId) updated.payer_id = permanentUserId;
       if (stl.receiver_id === guestUserId) updated.receiver_id = permanentUserId;
       return updated;

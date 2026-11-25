@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { User, SubscriptionTier } from '../types';
 import { 
   supabase, 
@@ -14,7 +14,6 @@ import {
   generateSalt, 
   saveUserCredential, 
   verifyUserPassword, 
-  userHasCredential 
 } from '../lib/authSecurity';
 
 export interface AuthChangeEventInfo {
@@ -37,13 +36,14 @@ interface AuthContextType {
   dismissLastAuthEvent: () => void;
   verifyAuthSession: () => Promise<SupabaseAuthVerificationResult>;
   login: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
-  register: (email: string, fullName: string, password?: string) => Promise<{ success: boolean; error?: string }>;
+  register: (email: string, fullName: string, password?: string) => Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean }>;
   sendMagicLink: (email: string) => Promise<{ success: boolean; error?: string }>;
   loginAnonymously: (guestName?: string) => Promise<User>;
   convertGuestToPermanent: (email: string, fullName: string, password?: string) => Promise<{ success: boolean; collision?: boolean; existingUser?: User; error?: string }>;
   mergeGuestAccount: (guestUserId: string, permanentUserId: string) => void;
   requestPasswordReset: (email: string) => Promise<{ success: boolean; message?: string; error?: string }>;
-  resetPassword: (email: string, newPassword: string) => Promise<{ success: boolean; message?: string; error?: string }>;
+  resetPassword: (newPassword: string) => Promise<{ success: boolean; message?: string; error?: string }>;
+  isRecoverySession: boolean;
   logout: () => void;
   switchUser: (userId: string) => void;
   updateSubscriptionTier: (tier: SubscriptionTier) => void;
@@ -80,6 +80,8 @@ if (typeof window !== 'undefined') {
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [isRecoverySession, setIsRecoverySession] = useState(false);
+  const recoverySession = useRef(false);
   const [allUsers, setAllUsers] = useState<User[]>(() => {
     try {
       const stored = localStorage.getItem('teiln_users');
@@ -144,7 +146,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const client = supabase;
     if (!client || !isSupabaseConfigured) return;
 
-    const { data: authListener } = client.auth.onAuthStateChange(async (event, session) => {
+    let active = true;
+    let eventGeneration = 0;
+    let profileSyncTimer: ReturnType<typeof setTimeout> | undefined;
+    const { data: authListener } = client.auth.onAuthStateChange((event, session) => {
+      const currentGeneration = ++eventGeneration;
+      if (profileSyncTimer !== undefined) clearTimeout(profileSyncTimer);
+      if (event === 'PASSWORD_RECOVERY') {
+        recoverySession.current = true;
+        setIsRecoverySession(true);
+      } else if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || !session) {
+        recoverySession.current = false;
+        setIsRecoverySession(false);
+      }
       const now = new Date();
       const expSec = session?.expires_at ? session.expires_at - Math.round(Date.now() / 1000) : null;
       const isTokenValid = Boolean(session?.access_token && expSec !== null && expSec > 0);
@@ -200,57 +214,64 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      if (session?.user) {
-        try {
-          const { data: profile } = await client
-            .from('profiles')
-            .select('*')
-            .eq('id', session.user.id)
-            .single();
+      if (session.user) {
+        const syncProfile = async () => {
+          try {
+            const { data: profile } = await client
+              .from('profiles')
+              .select('*')
+              .eq('id', session.user.id)
+              .single();
 
-          if (profile) {
-            const userObj: User = {
-              id: profile.id,
-              email: profile.email,
-              full_name: profile.full_name,
-              avatar_url: profile.avatar_url,
-              tier: (profile.tier as SubscriptionTier) || 'free',
-              tier_expires_at: profile.tier_expires_at,
-              created_at: profile.created_at,
-            };
-            setCurrentUser(userObj);
-            setAllUsers(prev => [...prev.filter(u => u.id !== userObj.id), userObj]);
-          } else {
-            // Profile row not found yet (e.g. freshly verified magic link or anonymous user)
-            const fallbackEmail = session.user.email || `guest_${session.user.id.slice(0, 6)}@guest.teiln.app`;
-            const fallbackName = session.user.user_metadata?.full_name || (session.user.email ? session.user.email.split('@')[0] : 'Guest Member');
-            const userObj: User = {
-              id: session.user.id,
-              email: fallbackEmail,
-              full_name: fallbackName,
-              tier: 'free',
-              is_anonymous: Boolean(session.user.is_anonymous),
-              tier_expires_at: null,
-              created_at: session.user.created_at || new Date().toISOString(),
-            };
-            setCurrentUser(userObj);
-            setAllUsers(prev => [...prev.filter(u => u.id !== userObj.id), userObj]);
+            if (!active || currentGeneration !== eventGeneration) return;
+            if (profile) {
+              const userObj: User = {
+                id: profile.id,
+                email: profile.email,
+                full_name: profile.full_name,
+                avatar_url: profile.avatar_url,
+                tier: (profile.tier as SubscriptionTier) || 'free',
+                tier_expires_at: profile.tier_expires_at,
+                created_at: profile.created_at,
+              };
+              setCurrentUser(userObj);
+              setAllUsers(prev => [...prev.filter(u => u.id !== userObj.id), userObj]);
+            } else {
+              // Profile row not found yet (e.g. freshly verified magic link or anonymous user)
+              const fallbackEmail = session.user.email || `guest_${session.user.id.slice(0, 6)}@guest.teiln.app`;
+              const fallbackName = session.user.user_metadata?.full_name || (session.user.email ? session.user.email.split('@')[0] : 'Guest Member');
+              const userObj: User = {
+                id: session.user.id,
+                email: fallbackEmail,
+                full_name: fallbackName,
+                tier: 'free',
+                is_anonymous: Boolean(session.user.is_anonymous),
+                tier_expires_at: null,
+                created_at: session.user.created_at || new Date().toISOString(),
+              };
+              setCurrentUser(userObj);
+              setAllUsers(prev => [...prev.filter(u => u.id !== userObj.id), userObj]);
 
-            // Attempt to create profile row in background safely
-            client.from('profiles').upsert({
-              id: userObj.id,
-              email: userObj.email,
-              full_name: userObj.full_name,
-              tier: userObj.tier,
-            }).then(() => {}, () => {});
+              // Attempt to create profile row in background safely
+              client.from('profiles').upsert({
+                id: userObj.id,
+                email: userObj.email,
+                full_name: userObj.full_name,
+                tier: userObj.tier,
+              }).then(() => {}, () => {});
+            }
+          } catch (err) {
+            console.warn('Profile sync notice:', err);
           }
-        } catch (err) {
-          console.warn('Profile sync notice:', err);
-        }
+        };
+        // Supabase auth callbacks must return before making further Supabase requests.
+        profileSyncTimer = setTimeout(() => { void syncProfile(); }, 0);
       }
     });
 
     return () => {
+      active = false;
+      if (profileSyncTimer !== undefined) clearTimeout(profileSyncTimer);
       authListener.subscription.unsubscribe();
     };
   }, []);
@@ -285,23 +306,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // Local mode fallback when Supabase is not yet configured
-    const found = allUsers.find(u => u.email.toLowerCase() === cleanEmail);
-    if (found) {
-      setCurrentUser(found);
-      return { success: true };
-    }
-    const newUser: User = {
-      id: `usr_${Date.now()}`,
-      email: cleanEmail,
-      full_name: cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-      tier: 'free',
-      tier_expires_at: null,
-      created_at: new Date().toISOString(),
-    };
-    setAllUsers(prev => [...prev, newUser]);
-    setCurrentUser(newUser);
-    return { success: true };
+    return { success: false, error: 'Email sign-in is unavailable until Supabase is configured.' };
   };
 
   const login = async (email: string, password?: string): Promise<{ success: boolean; error?: string }> => {
@@ -347,6 +352,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setAllUsers(prev => [...prev.filter(u => u.id !== authedUser.id), authedUser]);
           return { success: true };
         }
+        return { success: false, error: 'Supabase did not return an authenticated user.' };
       } catch (err: any) {
         return { success: false, error: err?.message || 'Supabase authentication failed.' };
       }
@@ -367,17 +373,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Check password against stored cryptographic salt + hash
     const isPasswordValid = await verifyUserPassword(cleanEmail, password);
     if (!isPasswordValid) {
-      const hasCred = userHasCredential(cleanEmail);
-      if (!hasCred) {
-        // If this account didn't have an initial credential stored yet, initialize it now
-        const salt = generateSalt();
-        const hash = await hashPassword(password, salt);
-        saveUserCredential(cleanEmail, salt, hash);
-        setCurrentUser(found);
-        setAllUsers(prev => prev.some(u => u.id === found.id) ? prev : [...prev, found]);
-        return { success: true };
-      }
-
       return { 
         success: false, 
         error: 'Incorrect password. Please verify your credentials or click "Forgot password?".' 
@@ -390,7 +385,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true };
   };
 
-  const register = async (email: string, fullName: string, password?: string): Promise<{ success: boolean; error?: string }> => {
+  const register = async (email: string, fullName: string, password?: string): Promise<{ success: boolean; error?: string; requiresEmailConfirmation?: boolean }> => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = fullName.trim();
 
@@ -429,18 +424,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setCurrentUser(newUser);
             setAllUsers(prev => [...prev.filter(u => u.id !== newUser.id), newUser]);
 
-            // Save local credentials as cache
-            const salt = generateSalt();
-            const hash = await hashPassword(password, salt);
-            saveUserCredential(cleanEmail, salt, hash);
             return { success: true };
           } else {
-            return { 
-              success: true, 
-              error: 'Account created! Please check your email inbox to verify your address before logging in.' 
-            };
+            return { success: true, requiresEmailConfirmation: true };
           }
         }
+        return { success: false, error: 'Supabase did not return an account.' };
       } catch (err: any) {
         return { success: false, error: err?.message || 'Supabase registration failed.' };
       }
@@ -629,83 +618,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // Local / Demo mode handling
-    const found = allUsers.find(u => u.email.toLowerCase() === cleanEmail);
-    try {
-      const resetEvents = JSON.parse(localStorage.getItem('teiln_password_resets') || '[]');
-      resetEvents.unshift({
-        email: cleanEmail,
-        timestamp: new Date().toISOString(),
-        token: Math.random().toString(36).substring(2, 10),
-      });
-      localStorage.setItem('teiln_password_resets', JSON.stringify(resetEvents.slice(0, 10)));
-    } catch {}
-
-    if (!found) {
-      return { 
-        success: true, 
-        message: `Password reset instructions prepared for ${cleanEmail}. You can also set a new password below.` 
-      };
-    }
-
-    return { 
-      success: true, 
-      message: `Password reset link sent to ${cleanEmail}! You can also set a new password directly below.` 
-    };
+    return { success: false, error: 'Password recovery is unavailable until Supabase is configured.' };
   };
 
   /**
    * Resets and updates the account password
    */
-  const resetPassword = async (email: string, newPassword: string): Promise<{ success: boolean; message?: string; error?: string }> => {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) {
-      return { success: false, error: 'Please enter a valid email address.' };
-    }
+  const resetPassword = async (newPassword: string): Promise<{ success: boolean; message?: string; error?: string }> => {
     if (!newPassword || newPassword.length < 6) {
       return { success: false, error: 'Password must be at least 6 characters long.' };
     }
 
-    if (supabase && isSupabaseConfigured) {
-      try {
-        const { error } = await supabase.auth.updateUser({
-          password: newPassword,
-        });
-        if (error) {
-          return { success: false, error: error.message };
-        }
-      } catch (err: any) {
-        return { success: false, error: err?.message || 'Supabase password reset failed.' };
-      }
+    if (!supabase || !isSupabaseConfigured || !recoverySession.current) {
+      return { success: false, error: 'Open your password recovery link before changing your password.' };
     }
 
-    // Update in secure local credentials
-    const salt = generateSalt();
-    const hash = await hashPassword(newPassword, salt);
-    saveUserCredential(cleanEmail, salt, hash);
-
-    // Find user and log them in immediately with new password
-    const existingUser = allUsers.find(u => u.email.toLowerCase() === cleanEmail);
-    if (existingUser) {
-      setCurrentUser(existingUser);
-      return { success: true, message: 'Password has been updated successfully! You are now logged in.' };
-    } else {
-      // Create user if they were entering a new account
-      const newUser: User = {
-        id: `usr_${Date.now()}`,
-        email: cleanEmail,
-        full_name: cleanEmail.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-        tier: 'free',
-        tier_expires_at: null,
-        created_at: new Date().toISOString(),
-      };
-      setAllUsers(prev => [...prev, newUser]);
-      setCurrentUser(newUser);
-      return { success: true, message: 'Password has been saved successfully!' };
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      recoverySession.current = false;
+      setIsRecoverySession(false);
+      return { success: true, message: 'Password updated successfully.' };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Supabase password reset failed.' };
     }
   };
 
   const logout = () => {
+    recoverySession.current = false;
+    setIsRecoverySession(false);
     if (supabase && isSupabaseConfigured) {
       supabase.auth.signOut().catch(console.error);
     }
@@ -769,6 +712,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         mergeGuestAccount,
         requestPasswordReset,
         resetPassword,
+        isRecoverySession,
         logout,
         switchUser,
         updateSubscriptionTier,

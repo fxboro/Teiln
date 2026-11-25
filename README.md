@@ -41,9 +41,9 @@
   - JWT token validation directly verified with the Supabase Auth server (`/auth/v1/user`).
   - Session persistence in browser `localStorage`.
   - Passwordless Magic Links and password reset workflows.
-- **Local Secure Mode (Offline / In-Memory)**:
-  - Cryptographically secure SHA-256 password hashing with unique 16-byte salts using the browser's native **Web Crypto API**.
-  - Strict password verification (incorrect passwords and unregistered emails are strictly rejected).
+- **Local prototype mode**:
+  - Accounts and data are stored in the current browser and are not production authentication.
+  - Email sign-in links and password recovery require a configured Supabase project. Password changes require a recovery session.
 - **Frictionless Anonymous Guest Mode**:
   - Join groups instantly via shareable invite links with no sign-up required.
   - Lossless guest-to-permanent account conversion and existing account expense merging.
@@ -110,7 +110,7 @@
    VITE_SUPABASE_URL="https://your-project.supabase.co"
    VITE_SUPABASE_ANON_KEY="your-supabase-anon-key"
    ```
-   *(Note: Teiln can also run completely out of the box in Local Secure Mode without any Supabase credentials! You can also configure credentials directly in the app UI via the Supabase modal).*
+   Without Supabase credentials the app runs in local prototype mode. Configure credentials through environment variables, not the app UI.
 
 4. **Start the development server**:
    ```bash
@@ -148,7 +148,7 @@ teiln/
 ├── src/
 │   ├── components/              # Modular UI components
 │   │   ├── AddExpenseModal.tsx       # Expense creation with splits & receipt breakdown
-│   │   ├── AuthModal.tsx             # Sign in, registration, demo logins, magic links
+│   │   ├── AuthModal.tsx             # Sign in, registration, recovery and magic links
 │   │   ├── AuthStateIndicator.tsx    # Live auth status toast & token inspector
 │   │   ├── BackgroundGraphic.tsx     # Clean topological balance vector background
 │   │   ├── BottomNav.tsx             # Mobile navigation bar
@@ -202,7 +202,7 @@ For instant evaluation when running locally without Supabase credentials:
 | **Sam Chen** | `sam@teiln.app` | `password123` | Free Tier Member |
 | **Maya Lin** | `maya@teiln.app` | `password123` | Pro Tier |
 
-*(You can also click **"Quick Test Accounts"** directly inside the Sign In modal to pre-fill credentials, or register any new account with an email and password of your choice).*
+You can also register a local account with an email and password. These accounts are browser-local prototype data, not production credentials.
 
 ---
 

@@ -25,7 +25,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Lock, Sparkles, CheckCircle2 } from 'lucide-react';
 
 function MainApp() {
-  const { currentUser, isAuthenticated, loginAnonymously } = useAuth();
+  const { currentUser, isAuthenticated, loginAnonymously, isRecoverySession } = useAuth();
   const { setActiveGroupId, joinGroupByToken } = useData();
   const { t } = useLanguage();
 
@@ -35,10 +35,14 @@ function MainApp() {
   const [isConvertGuestModalOpen, setIsConvertGuestModalOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
   const [joinNotice, setJoinNotice] = useState<string | null>(null);
-  const [authModalState, setAuthModalState] = useState<{ isOpen: boolean; mode: 'login' | 'register' }>({
+  const [authModalState, setAuthModalState] = useState<{ isOpen: boolean; mode: 'login' | 'register' | 'recovery' }>({
     isOpen: false,
     mode: 'login',
   });
+
+  useEffect(() => {
+    if (isRecoverySession) setAuthModalState({ isOpen: true, mode: 'recovery' });
+  }, [isRecoverySession]);
 
   // Universal Invite Link Handler
   // Supports ?join=grp, ?group=grp, ?invite=grp, /join/:id, /group/:id, /invite/:id, and hash variations

@@ -2,10 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import { 
   isSupabaseConfigured, 
-  SUPABASE_SQL_SCHEMA, 
   getSupabaseConfig, 
-  saveSupabaseConfig, 
-  clearSupabaseConfig, 
   testSupabaseConnection,
   verifySupabaseAuthStatus,
   refreshSupabaseToken,
@@ -21,10 +18,8 @@ import {
   Terminal, 
   ExternalLink, 
   RefreshCw, 
-  CheckCircle2, 
   AlertTriangle, 
   KeyRound, 
-  Globe, 
   Zap, 
   Lock 
 } from 'lucide-react';
@@ -39,11 +34,7 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({ isOpen, 
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<'status' | 'config' | 'schema'>('status');
 
-  // Credentials form state
   const config = getSupabaseConfig();
-  const [inputUrl, setInputUrl] = useState(config.url || '');
-  const [inputKey, setInputKey] = useState(config.anonKey || '');
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
   // Live Diagnostic state
   const [testing, setTesting] = useState(false);
@@ -113,34 +104,9 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({ isOpen, 
   if (!isOpen) return null;
 
   const handleCopy = () => {
-    navigator.clipboard?.writeText?.(SUPABASE_SQL_SCHEMA);
+    navigator.clipboard?.writeText?.('npx supabase db reset');
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleSaveCredentials = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanUrl = inputUrl.trim();
-    const cleanKey = inputKey.trim();
-
-    if (!cleanUrl || !cleanKey) {
-      return;
-    }
-
-    saveSupabaseConfig(cleanUrl, cleanKey);
-    setSaveSuccess(true);
-    await runHealthCheck(cleanUrl, cleanKey);
-    setTimeout(() => {
-      setSaveSuccess(false);
-      window.location.reload();
-    }, 1200);
-  };
-
-  const handleDisconnect = () => {
-    if (window.confirm('Disconnect Supabase and switch back to local secure SHA-256 mode?')) {
-      clearSupabaseConfig();
-      window.location.reload();
-    }
   };
 
   return (
@@ -394,77 +360,18 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({ isOpen, 
 
         {/* TAB 2: CREDENTIALS CONFIGURATION */}
         {activeTab === 'config' && (
-          <form onSubmit={handleSaveCredentials} className="mt-5 space-y-4 animate-in fade-in duration-150">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Supabase Project URL
-              </label>
-              <div className="relative">
-                <Globe className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="url"
-                  required
-                  value={inputUrl}
-                  onChange={(e) => setInputUrl(e.target.value)}
-                  placeholder="https://xyzcompany.supabase.co"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 font-mono"
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Found in Supabase Dashboard &rarr; Project Settings &rarr; API &rarr; Project URL
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Supabase Public Anon Key (anon public)
-              </label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="password"
-                  required
-                  value={inputKey}
-                  onChange={(e) => setInputKey(e.target.value)}
-                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 font-mono"
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Found in Supabase Dashboard &rarr; Project Settings &rarr; API &rarr; Project API keys (<code className="text-emerald-400">anon public</code>)
-              </p>
-            </div>
-
-            {saveSuccess && (
-              <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-xs flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Credentials saved! Reloading application...</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-2">
-              {config.source === 'custom' ? (
-                <button
-                  type="button"
-                  onClick={handleDisconnect}
-                  className="px-3 py-2 text-xs font-medium text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 rounded-xl transition-colors cursor-pointer"
-                >
-                  Disconnect & Revert to Local
-                </button>
-              ) : (
-                <span className="text-xs text-slate-500">
-                  {config.source === 'env' ? 'Configured via Environment Variables' : 'No custom credentials saved'}
-                </span>
-              )}
-
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer"
-              >
-                Save & Connect
-              </button>
-            </div>
-          </form>
+          <div className="mt-5 space-y-4 animate-in fade-in duration-150">
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Supabase settings are fixed at build time; this page cannot redirect the app to an arbitrary project.
+            </p>
+            <pre className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-emerald-300/90">
+              VITE_SUPABASE_URL={config.url || 'http://127.0.0.1:54321'}<br />
+              VITE_SUPABASE_ANON_KEY={config.anonKey ? '[configured]' : '[set from supabase status]'}
+            </pre>
+            <p className="text-[11px] text-slate-500">
+              Configure these values in a local environment file, then restart the dev server. Never place a service-role key in the frontend.
+            </p>
+          </div>
         )}
 
         {/* TAB 3: SCHEMA & RLS */}
@@ -473,29 +380,24 @@ export const SupabaseSetupModal: React.FC<SupabaseSetupModalProps> = ({ isOpen, 
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
                 <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                <span>PostgreSQL DDL & RLS Policies</span>
+                <span>Versioned database migrations</span>
               </span>
               <button
                 onClick={handleCopy}
                 className="px-3 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/20 rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
               >
                 {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Copied to Clipboard!' : 'Copy SQL Schema'}</span>
+                <span>{copied ? 'Copied to Clipboard!' : 'Copy CLI command'}</span>
               </button>
             </div>
 
             <pre className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-emerald-300/90 overflow-x-auto max-h-56 overflow-y-auto leading-relaxed">
-              {SUPABASE_SQL_SCHEMA}
+              npx supabase db reset
             </pre>
 
-            <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-2 text-xs">
-              <div className="flex items-start gap-2">
-                <span className="text-amber-400 font-bold shrink-0">⚠️ Notice:</span>
-                <span className="text-slate-300 leading-relaxed">
-                  If Supabase reports <em>"This query includes destructive operations..."</em>, click <strong>"Run this query"</strong>. This cleans up previous policies using <code className="text-emerald-400">DROP POLICY IF EXISTS</code> before applying fresh rules.
-                </span>
-              </div>
-            </div>
+            <p className="text-xs text-slate-400">
+              Run this command against the local Supabase stack. Schema changes belong in <code>supabase/migrations</code>; do not run ad hoc SQL against a hosted project.
+            </p>
           </div>
         )}
 

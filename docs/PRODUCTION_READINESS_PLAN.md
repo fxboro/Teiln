@@ -1,7 +1,7 @@
 # Teiln — Production Readiness Evaluation & Plan
 
-> **Status:** Phase 0 decisions locked (2026-10-25). Next step: Phase 1, starting at Step 0 of the implementation guide.
-> **Scope:** Review only. No application code has been changed yet.
+> **Status:** Phase 0 decisions locked (2026-10-25). Phase 1 implementation is underway; local database verification is blocked until a Docker Engine is available.
+> **Scope:** Supabase schema/RLS migrations and initial DB helpers are drafted but unverified. Project credentials are now environment-only; `DataContext` and `AuthContext` still use prototype paths. Hosted Supabase projects have not been provisioned.
 > **Execution:** [IMPLEMENTATION_GUIDE.md](./IMPLEMENTATION_GUIDE.md) — ordered steps, each with tests and an exit gate. Do not start a step until the previous gate is green.
 
 **Verdict:** Teiln is a **polished prototype/demo, not a production app yet**. The UI is broad and the build works, but the data, security, and billing layers are mostly simulated on the client. The biggest piece of work is **re-architecting persistence and auth around Supabase**.
@@ -9,9 +9,11 @@
 | Check | Result |
 |---|---|
 | `tsc --noEmit` | ✅ Passes (but `strict` mode is off) |
-| `vite build` | ✅ Builds. ⚠️ Single JS chunk of **1.48 MB** (388 KB gzip) |
-| Secrets in git | ✅ None (`.env` is gitignored and identical to `.env.example`) |
-| Tests / CI / linter | ❌ None |
+| `vite build` | ✅ Builds. ⚠️ Single JS chunk of **1.47 MB** (385 KB gzip) |
+| Typecheck | ✅ `npm run typecheck` passes (but `strict` mode is off) |
+| Tests / linter | ✅ 21 unit tests and `npm run lint` pass |
+| Supabase migrations / RLS | ⚠️ Drafted; not applied or tested because Docker Engine is unavailable |
+| Supabase projects | ❌ Staging and production projects are not provisioned |
 
 ---
 

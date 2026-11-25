@@ -173,6 +173,7 @@ export interface Milestone {
 
 export interface Reaction {
   id: string;
+  group_id?: string;
   target_id: string; // expense_id, message_id, or settlement_id
   target_type: 'expense' | 'message' | 'settlement';
   emoji: string;

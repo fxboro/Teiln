@@ -1,208 +1,31 @@
-/**
- * Supabase Client & PostgreSQL Schema Definitions for Teiln
- * 
- * ============================================================================
- * POSTGRESQL SCHEMA DEFINITIONS (Copy into Supabase SQL Editor)
- * ============================================================================
- * 
- * -- 1. Profiles Table (extends auth.users)
- * CREATE TABLE public.profiles (
- *   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
- *   email TEXT NOT NULL,
- *   full_name TEXT NOT NULL,
- *   avatar_url TEXT,
- *   tier TEXT NOT NULL DEFAULT 'free' CHECK (tier IN ('free', 'supporter', 'pro')),
- *   tier_expires_at TIMESTAMPTZ,
- *   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
- * );
- * 
- * -- 2. Groups Table
- * CREATE TABLE public.groups (
- *   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- *   name TEXT NOT NULL,
- *   description TEXT,
- *   base_currency TEXT NOT NULL DEFAULT 'USD',
- *   created_by UUID NOT NULL REFERENCES public.profiles(id),
- *   is_archived BOOLEAN NOT NULL DEFAULT FALSE,
- *   budget_limit NUMERIC(12, 2),
- *   category_icon TEXT DEFAULT 'receipt',
- *   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
- * );
- * 
- * -- 3. Group Members Table
- * CREATE TABLE public.group_members (
- *   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- *   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
- *   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
- *   role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member')),
- *   joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- *   UNIQUE(group_id, user_id)
- * );
- * 
- * -- 4. Expenses Table
- * CREATE TABLE public.expenses (
- *   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- *   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
- *   title TEXT NOT NULL,
- *   amount NUMERIC(12, 2) NOT NULL,
- *   currency TEXT NOT NULL DEFAULT 'USD',
- *   category TEXT NOT NULL DEFAULT 'dining',
- *   paid_by_user_id UUID NOT NULL REFERENCES public.profiles(id),
- *   date DATE NOT NULL DEFAULT CURRENT_DATE,
- *   notes TEXT,
- *   receipt_items JSONB,
- *   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
- * );
- * 
- * -- 5. Expense Splits Table
- * CREATE TABLE public.expense_splits (
- *   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- *   expense_id UUID NOT NULL REFERENCES public.expenses(id) ON DELETE CASCADE,
- *   user_id UUID NOT NULL REFERENCES public.profiles(id),
- *   amount NUMERIC(12, 2) NOT NULL,
- *   shares NUMERIC(5, 2) DEFAULT 1,
- *   split_type TEXT NOT NULL DEFAULT 'equal' CHECK (split_type IN ('equal', 'exact', 'shares'))
- * );
- * 
- * -- 6. Settlements Table
- * CREATE TABLE public.settlements (
- *   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- *   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
- *   payer_id UUID NOT NULL REFERENCES public.profiles(id),
- *   receiver_id UUID NOT NULL REFERENCES public.profiles(id),
- *   amount NUMERIC(12, 2) NOT NULL,
- *   currency TEXT NOT NULL DEFAULT 'USD',
- *   date DATE NOT NULL DEFAULT CURRENT_DATE,
- *   notes TEXT,
- *   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
- * );
- * 
- * -- 7. Messages Table (Group Chat)
- * CREATE TABLE public.messages (
- *   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
- *   group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
- *   user_id UUID NOT NULL REFERENCES public.profiles(id),
- *   content TEXT NOT NULL,
- *   message_type TEXT NOT NULL DEFAULT 'chat' CHECK (message_type IN ('chat', 'system_expense', 'system_settlement')),
- *   metadata JSONB,
- *   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
- * );
- * 
- * ============================================================================
- * ROW LEVEL SECURITY (RLS) POLICIES
- * ============================================================================
- * 
- * ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.expense_splits ENABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.settlements ENABLE ROW LEVEL SECURITY;
- * ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
- * 
- * -- Profiles: Anyone authenticated can read profiles; users can update own profile
- * CREATE POLICY "Profiles readable by authenticated users" 
- *   ON public.profiles FOR SELECT TO authenticated USING (true);
- * CREATE POLICY "Users can update own profile" 
- *   ON public.profiles FOR UPDATE TO authenticated USING (auth.uid() = id);
- * 
- * -- Helper function: check membership
- * CREATE OR REPLACE FUNCTION is_group_member(p_group_id UUID, p_user_id UUID)
- * RETURNS BOOLEAN AS $$
- *   SELECT EXISTS (
- *     SELECT 1 FROM public.group_members 
- *     WHERE group_id = p_group_id AND user_id = p_user_id
- *   );
- * $$ LANGUAGE sql SECURITY DEFINER;
- * 
- * -- Groups: Users can only see and manage groups they are members of.
- * -- Supabase injects an `is_anonymous` claim into the user's JWT.
- * -- Anonymous guests are strictly restricted to the specific groups they joined via magic link:
- * CREATE POLICY "Users and Guests can view joined groups"
- *   ON public.groups FOR SELECT TO authenticated
- *   USING (
- *     CASE 
- *       WHEN (auth.jwt() ->> 'is_anonymous')::boolean = true THEN
- *         is_group_member(id, auth.uid())
- *       ELSE
- *         is_group_member(id, auth.uid())
- *     END
- *   );
- * 
- * -- Only permanent (non-anonymous) users can create brand new groups:
- * CREATE POLICY "Non-anonymous users can create groups"
- *   ON public.groups FOR INSERT TO authenticated
- *   WITH CHECK (
- *     (auth.jwt() ->> 'is_anonymous')::boolean IS DISTINCT FROM true 
- *     AND created_by = auth.uid()
- *   );
- * 
- * CREATE POLICY "Group admins can update groups"
- *   ON public.groups FOR UPDATE TO authenticated
- *   USING (is_group_member(id, auth.uid()));
- * 
- * -- Group Members: Users can only see members of their groups
- * CREATE POLICY "View members of joined groups"
- *   ON public.group_members FOR SELECT TO authenticated
- *   USING (is_group_member(group_id, auth.uid()));
- * 
- * CREATE POLICY "Add member to group"
- *   ON public.group_members FOR INSERT TO authenticated
- *   WITH CHECK (is_group_member(group_id, auth.uid()) OR user_id = auth.uid());
- * 
- * -- Expenses: Restricted to group members
- * CREATE POLICY "Members can view expenses"
- *   ON public.expenses FOR SELECT TO authenticated
- *   USING (is_group_member(group_id, auth.uid()));
- * 
- * CREATE POLICY "Members can create expenses"
- *   ON public.expenses FOR INSERT TO authenticated
- *   WITH CHECK (is_group_member(group_id, auth.uid()));
- * 
- * -- Messages: Restricted to group members
- * CREATE POLICY "Members can view messages"
- *   ON public.messages FOR SELECT TO authenticated
- *   USING (is_group_member(group_id, auth.uid()));
- * 
- * CREATE POLICY "Members can post messages"
- *   ON public.messages FOR INSERT TO authenticated
- *   WITH CHECK (is_group_member(group_id, auth.uid()));
- */
-
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Retrieve credentials safely from client-side vite env or localStorage
-const getStoredCredentials = () => {
+function isAllowedSupabaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:'
+      || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
+const readEnvironmentCredentials = () => {
   const envUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
   const envKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '';
-  
-  let customUrl = '';
-  let customKey = '';
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      customUrl = localStorage.getItem('teiln_supabase_url') || '';
-      customKey = localStorage.getItem('teiln_supabase_anon_key') || '';
-    }
-  } catch {}
-
-  const url = customUrl || envUrl;
-  const anonKey = customKey || envKey;
-  const isConfigured = Boolean(
-    url && 
-    anonKey && 
-    !url.includes('your-project') &&
-    url.startsWith('https://')
-  );
+  const url = envUrl.trim();
+  const anonKey = envKey.trim();
+  const isConfigured = Boolean(url && anonKey && !anonKey.includes('your-supabase-anon-key') && isAllowedSupabaseUrl(url));
 
   return {
     url,
     anonKey,
     isConfigured,
-    source: customUrl ? 'custom' : (envUrl ? 'env' : 'none') as 'custom' | 'env' | 'none',
+    source: isConfigured ? 'env' : 'none' as 'env' | 'none',
   };
 };
 
-const currentConfig = getStoredCredentials();
+const currentConfig = readEnvironmentCredentials();
 
 export const isSupabaseConfigured = currentConfig.isConfigured;
 
@@ -216,25 +39,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   : null;
 
 export function getSupabaseConfig() {
-  return getStoredCredentials();
-}
-
-export function saveSupabaseConfig(url: string, anonKey: string) {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      localStorage.setItem('teiln_supabase_url', url.trim());
-      localStorage.setItem('teiln_supabase_anon_key', anonKey.trim());
-    }
-  } catch {}
-}
-
-export function clearSupabaseConfig() {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      localStorage.removeItem('teiln_supabase_url');
-      localStorage.removeItem('teiln_supabase_anon_key');
-    }
-  } catch {}
+  return readEnvironmentCredentials();
 }
 
 export interface SupabaseHealthCheckResult {
@@ -252,11 +57,11 @@ export async function testSupabaseConnection(
   testUrl?: string, 
   testKey?: string
 ): Promise<SupabaseHealthCheckResult> {
-  const config = getStoredCredentials();
+  const config = readEnvironmentCredentials();
   const targetUrl = (testUrl || config.url || '').trim();
   const targetKey = (testKey || config.anonKey || '').trim();
 
-  if (!targetUrl || !targetKey || targetUrl.includes('your-project') || !targetUrl.startsWith('https://')) {
+  if (!targetUrl || !targetKey || !isAllowedSupabaseUrl(targetUrl) || targetKey.includes('your-supabase-anon-key')) {
     return {
       isConfigured: false,
       isReachable: false,
@@ -306,7 +111,7 @@ export async function testSupabaseConnection(
       latencyMs,
       message: dbWorking 
         ? `Successfully connected! Supabase Auth and Database responding (${latencyMs}ms latency).`
-        : `Supabase Auth is working! Database tables need to be created using the SQL schema in your Supabase SQL Editor.`,
+        : `Supabase Auth is working! Database schema is managed with versioned Supabase CLI migrations.`,
       error: dbError?.message,
       url: targetUrl,
     };
@@ -398,7 +203,7 @@ export async function verifySupabaseAuthStatus(): Promise<SupabaseAuthVerificati
     logs.push(msg);
   };
 
-  const config = getStoredCredentials();
+  const config = readEnvironmentCredentials();
   addLog(`[Config Check] Supabase configured: ${config.isConfigured} (Source: ${config.source})`);
 
   if (!config.isConfigured || !supabase) {
@@ -621,153 +426,3 @@ if (typeof window !== 'undefined') {
   (window as any).__teilnVerifySupabaseAuth = verifySupabaseAuthStatus;
   (window as any).refreshSupabaseToken = refreshSupabaseToken;
 }
-
-export const SUPABASE_SQL_SCHEMA = `-- Teiln Production PostgreSQL Schema with Permissive & Robust RLS
-CREATE TABLE IF NOT EXISTS public.profiles (
-  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  email TEXT NOT NULL,
-  full_name TEXT NOT NULL,
-  avatar_url TEXT,
-  tier TEXT NOT NULL DEFAULT 'free',
-  tier_expires_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.groups (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name TEXT NOT NULL,
-  description TEXT,
-  base_currency TEXT NOT NULL DEFAULT 'USD',
-  created_by UUID NOT NULL,
-  is_archived BOOLEAN NOT NULL DEFAULT FALSE,
-  budget_limit NUMERIC(12, 2),
-  invite_token TEXT DEFAULT substring(md5(random()::text) from 1 for 10),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.group_members (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
-  user_id UUID NOT NULL,
-  role TEXT NOT NULL DEFAULT 'member',
-  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE(group_id, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS public.expenses (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  amount NUMERIC(12, 2) NOT NULL,
-  currency TEXT NOT NULL DEFAULT 'USD',
-  category TEXT NOT NULL DEFAULT 'dining',
-  paid_by_user_id UUID NOT NULL,
-  date DATE NOT NULL DEFAULT CURRENT_DATE,
-  notes TEXT,
-  receipt_items JSONB,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.settlements (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
-  payer_id UUID NOT NULL,
-  receiver_id UUID NOT NULL,
-  amount NUMERIC(12, 2) NOT NULL,
-  currency TEXT NOT NULL DEFAULT 'USD',
-  date DATE NOT NULL DEFAULT CURRENT_DATE,
-  notes TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.messages (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  group_id UUID NOT NULL REFERENCES public.groups(id) ON DELETE CASCADE,
-  user_id UUID NOT NULL,
-  content TEXT NOT NULL,
-  message_type TEXT NOT NULL DEFAULT 'chat',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Enable Row Level Security (RLS) on all tables
-ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.groups ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.group_members ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.settlements ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
-
--- 1. PROFILES RLS (Fixes 403 on profile creation & magic link)
-DROP POLICY IF EXISTS "Profiles readable by all" ON public.profiles;
-CREATE POLICY "Profiles readable by all"
-  ON public.profiles FOR SELECT TO authenticated
-  USING (true);
-
-DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
-CREATE POLICY "Users can insert own profile"
-  ON public.profiles FOR INSERT TO authenticated
-  WITH CHECK (auth.uid() = id);
-
-DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
-CREATE POLICY "Users can update own profile"
-  ON public.profiles FOR UPDATE TO authenticated
-  USING (auth.uid() = id);
-
--- 2. GROUPS RLS (Fixes 403 on group viewing and creation)
-DROP POLICY IF EXISTS "Users and Guests can view groups" ON public.groups;
-CREATE POLICY "Users and Guests can view groups"
-  ON public.groups FOR SELECT TO authenticated
-  USING (true);
-
-DROP POLICY IF EXISTS "Users can create groups" ON public.groups;
-CREATE POLICY "Users can create groups"
-  ON public.groups FOR INSERT TO authenticated
-  WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Users can update groups" ON public.groups;
-CREATE POLICY "Users can update groups"
-  ON public.groups FOR UPDATE TO authenticated
-  USING (true);
-
--- 3. GROUP MEMBERS RLS (Fixes 403 on Magic Link joining)
-DROP POLICY IF EXISTS "View group members" ON public.group_members;
-CREATE POLICY "View group members"
-  ON public.group_members FOR SELECT TO authenticated
-  USING (true);
-
-DROP POLICY IF EXISTS "Users can join groups" ON public.group_members;
-CREATE POLICY "Users can join groups"
-  ON public.group_members FOR INSERT TO authenticated
-  WITH CHECK (user_id = auth.uid());
-
--- 4. EXPENSES, SETTLEMENTS & MESSAGES RLS
-DROP POLICY IF EXISTS "Members can view expenses" ON public.expenses;
-CREATE POLICY "Members can view expenses"
-  ON public.expenses FOR SELECT TO authenticated
-  USING (true);
-
-DROP POLICY IF EXISTS "Members can insert expenses" ON public.expenses;
-CREATE POLICY "Members can insert expenses"
-  ON public.expenses FOR INSERT TO authenticated
-  WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Members can view settlements" ON public.settlements;
-CREATE POLICY "Members can view settlements"
-  ON public.settlements FOR SELECT TO authenticated
-  USING (true);
-
-DROP POLICY IF EXISTS "Members can insert settlements" ON public.settlements;
-CREATE POLICY "Members can insert settlements"
-  ON public.settlements FOR INSERT TO authenticated
-  WITH CHECK (true);
-
-DROP POLICY IF EXISTS "Members can view messages" ON public.messages;
-CREATE POLICY "Members can view messages"
-  ON public.messages FOR SELECT TO authenticated
-  USING (true);
-
-DROP POLICY IF EXISTS "Members can insert messages" ON public.messages;
-CREATE POLICY "Members can insert messages"
-  ON public.messages FOR INSERT TO authenticated
-  WITH CHECK (true);
-`;

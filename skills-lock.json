@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "chrome-devtools": {
+      "commit": "09ccf1c00bcbe3fa8d4d89fd1313c6cca69bc0e9",
+      "computedHash": "3501290403e7d2902caf29ca0f4713ffe9dcd3f4dcf16201abb51cfb2c80b112",
+      "skillPath": "skills/chrome-devtools/SKILL.md",
+      "source": "ChromeDevTools/chrome-devtools-mcp",
+      "sourceType": "github"
+    },
+    "chrome-extensions": {
+      "commit": "583b65a74d801452949eee62242c1e432b804b1e",
+      "computedHash": "802ef1e0135ebd69e0eec533914754ba8ed0f080af86e55400de6e7fb22e6bae",
+      "skillPath": "skills/chrome-extensions/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    },
+    "modern-web-guidance": {
+      "commit": "583b65a74d801452949eee62242c1e432b804b1e",
+      "computedHash": "43dcfbde51ea1f9a77ba9bc5ff3ab80bd7326fcc3a2551e0a06b8e99643f0fbd",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

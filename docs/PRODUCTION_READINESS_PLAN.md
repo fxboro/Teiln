@@ -1,7 +1,7 @@
 # Teiln — Production Readiness Evaluation & Plan
 
-> **Status:** Phase 0 decisions locked (2026-10-25). Phase 1 implementation is underway; local database verification is blocked until a Docker Engine is available.
-> **Scope:** Supabase schema/RLS migrations and initial DB helpers are drafted but unverified. Project credentials are now environment-only; `DataContext` and `AuthContext` still use prototype paths. Hosted Supabase projects have not been provisioned.
+> **Status:** Phase 0 decisions locked (2026-10-25). Phase 1 is underway. On 2026-12-15, the local Supabase database reset applied all three migrations, both pgTAP suites passed (39 checks), and a two-user API/Realtime integration test passed after Realtime initialized. The first run after startup timed out waiting for an event; cold-start reliability remains to be investigated. Neither the prototype UI nor a hosted deployment has passed collaboration verification.
+> **Scope:** Supabase schema/RLS migrations and initial DB helpers exist. Project credentials are now environment-only; `DataContext` and `AuthContext` still use prototype paths. Hosted Supabase project provisioning and configuration remain unverified.
 > **Execution:** [IMPLEMENTATION_GUIDE.md](./IMPLEMENTATION_GUIDE.md) — ordered steps, each with tests and an exit gate. Do not start a step until the previous gate is green.
 
 **Verdict:** Teiln is a **polished prototype/demo, not a production app yet**. The UI is broad and the build works, but the data, security, and billing layers are mostly simulated on the client. The biggest piece of work is **re-architecting persistence and auth around Supabase**.
@@ -11,9 +11,9 @@
 | `tsc --noEmit` | ✅ Passes (but `strict` mode is off) |
 | `vite build` | ✅ Builds. ⚠️ Single JS chunk of **1.47 MB** (385 KB gzip) |
 | Typecheck | ✅ `npm run typecheck` passes (but `strict` mode is off) |
-| Tests / linter | ✅ 21 unit tests and `npm run lint` pass |
-| Supabase migrations / RLS | ⚠️ Drafted; not applied or tested because Docker Engine is unavailable |
-| Supabase projects | ❌ Staging and production projects are not provisioned |
+| Tests / linter | ✅ 32 unit tests and `npm run lint` pass |
+| Supabase migrations / RLS | ⚠️ Local reset and 39 pgTAP checks pass; hosted and two-user verification remain outstanding |
+| Supabase projects | ⚠️ Staging and production provisioning and configuration not verified |
 
 ---
 
@@ -25,7 +25,7 @@
 | 2 | Frontend hosting | **Static SPA on Hetzner (primary).** Vercel is an optional alternative or for PR previews only (see 0.2). |
 | 3 | Local "Secure Mode" | **Removed from production.** It is replaced by a separate **read-only demo build**. |
 | 4 | Payments | **Merchant of Record: Paddle or Creem.** Billing sits behind a provider-agnostic webhook layer, so the choice can be made late. |
-| 5 | Region | **EU only.** Supabase in `eu-central-1` (Frankfurt); frontend on Hetzner (Falkenstein / Nuremberg). |
+| 5 | Region | **EU only.** Use the existing Ireland project for staging; choose the production Supabase region separately. Frontend on Hetzner (Falkenstein / Nuremberg). |
 
 ### 0.1 Target architecture
 
@@ -33,7 +33,7 @@
 flowchart LR
   U["User browser / PWA"] -->|"static assets"| H["Hetzner VM: Caddy, teiln.app"]
   U -->|"static assets"| D["Hetzner VM: Caddy, demo.teiln.app"]
-  U -->|"supabase-js + JWT"| SB["Supabase eu-central-1"]
+  U -->|"supabase-js + JWT"| SB["Supabase EU"]
   subgraph SB_GROUP["Supabase project"]
     SB --> PG["Postgres + strict RLS"]
     SB --> RT["Realtime channels"]
@@ -52,7 +52,7 @@ flowchart LR
   - Deploys come from GitHub Actions: build, `rsync` `dist/` over SSH, then an atomic symlink swap.
 - **Demo build:** served by the same VM as a separate Caddy site (`demo.teiln.app`).
 - **Vercel (optional):** use only for PR preview deployments, which contain no production data. Moving production hosting to Vercel later means changing the deploy target, not the code.
-- **Supabase:** Supabase Cloud, region `eu-central-1`. Sign the Supabase DPA.
+- **Supabase:** Supabase Cloud in the EU. Staging uses the existing Ireland project; the production region remains to be decided. Sign the Supabase DPA.
   - *Long-term option:* self-host Supabase on Hetzner if full EU-provider sovereignty becomes a requirement. This carries significant ops cost (backups, upgrades, monitoring), so it is not recommended for v1.
 - **Static assets:** with fonts self-hosted, the app makes no third-party requests except to Supabase, the payment provider overlay, and (server-side) Gemini.
 
@@ -102,10 +102,9 @@ Both are **Merchants of Record**: they collect EU VAT and issue invoices, so you
 - `POST /api/scan-receipt` has no auth or rate limit, so anyone can run up your Gemini bill. The 20 MB JSON limit applies to all routes.
 - The `.or(\`id.eq.${tokenOrId},…\`)` filters interpolate user input into PostgREST, which allows filter injection (server and `DataContext.tsx`).
 
-### 1.4 Row-Level Security policies are effectively open
-- The README SQL uses `USING (true)` / `WITH CHECK (true)`. Any user, **including anonymous guests**, can read every group's expenses and chat, and write to any group.
-- [`supabase.ts`](../src/lib/supabase.ts) contains a different, stricter schema that is still incomplete. There is no single source of truth.
-- `profiles` UPDATE allows users to set their own `tier`, so anyone can give themselves Pro.
+### 1.4 Row-Level Security requires deployment and end-to-end verification
+- Versioned migrations are the schema source of truth. Their local pgTAP tests pass, but hosted policies and real two-user behavior have not been verified.
+- The prototype still lets the client change its locally displayed tier. The new schema omits a client-writable profile tier, but billing is not yet integrated.
 
 ### 1.5 Payments and subscriptions are fake
 - [`UpgradeModal.tsx`](../src/components/UpgradeModal.tsx) and [`ReceiptScannerModal.tsx`](../src/components/ReceiptScannerModal.tsx) call `updateSubscriptionTier()` directly.
@@ -118,14 +117,13 @@ Both are **Merchants of Record**: they collect EU VAT and issue invoices, so you
 ### 1.7 Local "secure mode" auth is not secure
 See [`AuthContext.tsx`](../src/context/AuthContext.tsx) and [`authSecurity.ts`](../src/lib/authSecurity.ts):
 - Hashes are stored in `localStorage` as a single round of SHA-256, with a 32-bit fallback hash.
-- `login()` **accepts any password** for known users who have no stored credential.
-- Local `resetPassword()` sets a new password for any email with no token. In Supabase mode, `resetPassword()` ignores the email and updates whichever session is active.
+- Login now rejects missing or invalid local credentials. Password recovery requires a Supabase recovery session; local password recovery is disabled.
 - Demo accounts with `password123` are seeded and displayed. `switchUser()` lets you impersonate any cached user. `logout()` doesn't clear cached financial data.
 
 ### 1.8 Demo data and debug back doors ship to every user
 - Production users get the seed data. The server preloads guessable invite tokens such as `tahoe_magic_2026`.
 - Invite links "reconstruct" a group from URL params (`?join=x&name=…`), which enables spoofing.
-- Users can repoint the app to **any Supabase project** via localStorage or `SupabaseSetupModal`.
+- The application client now reads Supabase credentials from environment configuration rather than the old localStorage override; the setup and diagnostic UI still needs removal from production.
 - Verbose auth logging, `window.verifySupabaseAuth`, and the JWT token inspector are exposed in production.
 
 ---
@@ -191,7 +189,7 @@ flowchart LR
 See section 0.
 
 ### Phase 1 — Supabase backend and security (about 2–3 weeks)
-1. Create **staging** and **production** Supabase projects in `eu-central-1`. Add `supabase/` to the repo (Supabase CLI) with **versioned migrations**.
+1. Use the existing Ireland project for **staging** and provision a separate **production** project in an EU region to be decided. Verify each project before applying migrations. Add `supabase/` to the repo (Supabase CLI) with **versioned migrations**.
 2. Canonical schema with UUID PKs and FKs:
    - `profiles`, `groups`, `group_members`, `expenses`, `expense_splits`, `settlements`, `messages`, `reactions`, `milestones`, `recurring_expenses`, `settlement_requests`, `subscriptions`, `receipt_scans`
    - CHECK constraints, indexes on `group_id`, and money stored as integer cents.

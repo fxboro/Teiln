@@ -1,16 +1,16 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { useLanguage } from '../context/LanguageContext';
 import { LanguageToggle } from './LanguageToggle';
 import { 
-  Users, 
   Sparkles, 
   LogOut, 
   Database, 
   ChevronDown,
   BarChart3,
-  Bell
+  Bell,
+  Menu as MenuIcon
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -36,6 +36,89 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { unreadNotificationCount } = useData();
   const { t } = useLanguage();
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [navigationWide, setNavigationWide] = useState(false);
+  const navigationWideRef = useRef(false);
+  const headerInnerRef = useRef<HTMLDivElement>(null);
+  const navigationTriggerRef = useRef<HTMLButtonElement>(null);
+  const navigationListRef = useRef<HTMLUListElement>(null);
+
+  useLayoutEffect(() => {
+    const headerInner = headerInnerRef.current;
+    const navigationList = navigationListRef.current;
+    const navigation = navigationList?.parentElement;
+    if (!headerInner || !navigationList || !navigation) return;
+
+    let active = true;
+    let lastAvailableWidth = navigation.clientWidth;
+
+    const measureNavigation = (force = false) => {
+      if (!active) return;
+      const availableWidth = navigation.clientWidth;
+      if (!force && !navigationWideRef.current && availableWidth <= lastAvailableWidth) {
+        lastAvailableWidth = availableWidth;
+        return;
+      }
+
+      lastAvailableWidth = availableWidth;
+      const wasOpen = navigationList.matches(':popover-open');
+      const hadPopover = navigationList.hasAttribute('popover');
+
+      headerInner.classList.add('navbar-measuring');
+      navigationList.removeAttribute('popover');
+      const fits = navigationList.scrollWidth <= navigation.clientWidth;
+      headerInner.classList.remove('navbar-measuring');
+
+      if (hadPopover) navigationList.setAttribute('popover', 'auto');
+
+      navigationWideRef.current = fits;
+      setNavigationWide(fits);
+
+      if (wasOpen && !fits) {
+        requestAnimationFrame(() => {
+          if (active && navigationList.isConnected && navigationList.hasAttribute('popover')) {
+            navigationList.showPopover();
+          }
+        });
+      }
+    };
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      measureNavigation();
+    });
+
+    resizeObserver.observe(headerInner);
+    resizeObserver.observe(navigation);
+    resizeObserver.observe(navigationList);
+    measureNavigation(true);
+    void document.fonts.ready.then(() => {
+      if (active) measureNavigation(true);
+    });
+
+    return () => {
+      active = false;
+      resizeObserver.disconnect();
+    };
+  }, []);
+
+  const closeNavigationPopover = () => {
+    const navigationList = navigationListRef.current;
+    if (navigationList?.matches(':popover-open')) {
+      navigationList.hidePopover();
+      navigationTriggerRef.current?.focus();
+    }
+  };
+
+  const navigateToView = (view: string) => {
+    closeNavigationPopover();
+    setCurrentView(view);
+  };
+
+  const navigationItemClass = (isCurrent: boolean) =>
+    `inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2 ${
+      isCurrent
+        ? 'bg-emerald-400/10 text-emerald-300'
+        : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+    }`;
 
   const getTierBadge = () => {
     if (!currentUser) return null;
@@ -69,80 +152,120 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-[#090d16]/90 backdrop-blur-md border-b border-slate-800/80">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+      <div
+        ref={headerInnerRef}
+        className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-0 sm:gap-4"
+      >
         
         {/* Zone 1: Single Brand Wordmark */}
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <button
             onClick={() => setCurrentView('landing')}
-            className="flex items-center gap-2 group text-left cursor-pointer"
+            className="flex items-center gap-2 group text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-4 rounded-lg"
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-slate-950 font-bold text-lg shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition-transform">
               T
             </div>
-            <span className="font-display text-xl font-bold tracking-tight text-white group-hover:text-emerald-400 transition-colors">
+            <span className="navbar-brand-wordmark font-display text-xl font-bold tracking-tight text-white group-hover:text-emerald-400 transition-colors">
               Teiln
             </span>
           </button>
         </div>
 
-        {/* Zone 2: Navigation Links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+        {/* Zone 2: Responsive primary navigation */}
+        <nav
+          aria-label={t('nav.primary')}
+          className="hidden min-w-0 flex-1 items-center justify-center md:flex"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !navigationListRef.current?.matches(':popover-open')) {
+              return;
+            }
+            event.preventDefault();
+            navigationListRef.current.hidePopover();
+            navigationTriggerRef.current?.focus();
+          }}
+        >
           <button
-            onClick={() => setCurrentView('dashboard')}
-            className={`transition-colors cursor-pointer ${
-              currentView === 'dashboard' || currentView === 'group-details'
-                ? 'text-emerald-400 font-semibold'
-                : 'hover:text-white'
+            ref={navigationTriggerRef}
+            type="button"
+            className={`navbar-menu-trigger min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-semibold text-slate-200 transition-colors hover:border-slate-600 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2 ${
+              navigationWide ? 'hidden' : 'inline-flex'
             }`}
+            popoverTarget="primary-navigation-menu"
+            popoverTargetAction="toggle"
+            aria-controls="primary-navigation-menu"
           >
-            {t('nav.dashboard')}
+            <MenuIcon className="h-4 w-4" aria-hidden="true" />
+            <span>{t('nav.menu')}</span>
           </button>
-          <button
-            onClick={() => setCurrentView('budget-dashboard')}
-            className={`transition-colors cursor-pointer flex items-center gap-1.5 ${
-              currentView === 'budget-dashboard'
-                ? 'text-emerald-400 font-semibold'
-                : 'hover:text-white'
+
+          <ul
+            ref={navigationListRef}
+            id="primary-navigation-menu"
+            className={`navbar-menu ${
+              navigationWide ? 'navbar-menu-inline' : 'navbar-menu-popover'
             }`}
+            popover={navigationWide ? undefined : 'auto'}
           >
-            <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{t('budgetDash.title')}</span>
-          </button>
-          <button
-            onClick={() => setCurrentView('landing')}
-            className={`transition-colors cursor-pointer ${
-              currentView === 'landing' ? 'text-emerald-400 font-semibold' : 'hover:text-white'
-            }`}
-          >
-            {t('nav.features')}
-          </button>
-          <button
-            onClick={openUpgradeModal}
-            className="hover:text-emerald-400 transition-colors flex items-center gap-1.5 cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>{t('nav.upgrade')}</span>
-          </button>
-          <button
-            onClick={openSupabaseModal}
-            className="text-slate-400 hover:text-slate-200 transition-colors flex items-center gap-1 cursor-pointer text-xs"
-          >
-            <Database className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{t('nav.supabase')}</span>
-          </button>
+            <li>
+              <button
+                type="button"
+                onClick={() => navigateToView('dashboard')}
+                className={navigationItemClass(
+                  currentView === 'dashboard' || currentView === 'group-details'
+                )}
+                aria-current={
+                  currentView === 'dashboard' || currentView === 'group-details'
+                    ? 'page'
+                    : undefined
+                }
+              >
+                {t('nav.dashboard')}
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => navigateToView('budget-dashboard')}
+                className={navigationItemClass(currentView === 'budget-dashboard')}
+                aria-current={currentView === 'budget-dashboard' ? 'page' : undefined}
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <span>{t('budgetDash.title')}</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => navigateToView('landing')}
+                className={navigationItemClass(currentView === 'landing')}
+                aria-current={currentView === 'landing' ? 'page' : undefined}
+              >
+                {t('nav.features')}
+              </button>
+            </li>
+          </ul>
         </nav>
 
-        {/* Zone 3: Language Toggle & User Menu */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        {/* Zone 3: Account and utility actions */}
+        <div className="ml-auto flex shrink-0 items-center gap-0 sm:gap-2 md:gap-2.5">
           {/* Language Toggle (EN / DE) */}
           <LanguageToggle />
+
+          <button
+            type="button"
+            onClick={openUpgradeModal}
+            className="hidden min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-300 transition-colors hover:bg-amber-400/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300 focus-visible:outline-offset-2 md:inline-flex"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+            <span>{t('nav.upgrade')}</span>
+          </button>
 
           {/* Browser Push Notifications Bell */}
           {openNotificationModal && (
             <button
               onClick={openNotificationModal}
-              className="relative p-2 rounded-xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer"
+              className="relative hidden min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 transition-colors hover:border-slate-700 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2 md:inline-flex"
               title="Push Notifications"
               aria-label="Open push notifications"
             >
@@ -155,11 +278,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={openSupabaseModal}
+            className="hidden min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 transition-colors hover:border-slate-700 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2 md:inline-flex"
+            title={t('nav.supabase')}
+            aria-label={t('nav.supabase')}
+          >
+            <Database className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          </button>
+
           {/* Guest Save Progress Upgrade Trigger (Prompt requirement: show "Save your progress" upgrade trigger) */}
           {isAuthenticated && currentUser?.is_anonymous && openConvertGuestModal && (
             <button
               onClick={openConvertGuestModal}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-500/20 hover:from-emerald-500/30 hover:to-teal-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs shadow-md shadow-emerald-500/10 active:scale-95 transition-all cursor-pointer animate-pulse"
+              className="hidden items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-500/20 to-teal-500/20 px-3 py-1.5 text-xs font-bold text-emerald-300 shadow-md shadow-emerald-500/10 transition-all hover:from-emerald-500/30 hover:to-teal-500/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2 active:scale-95 md:inline-flex"
               title={t('guest.saveProgress')}
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -277,16 +410,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 sm:gap-2">
               <button
                 onClick={() => openAuthModal('login')}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="navbar-sign-in cursor-pointer whitespace-nowrap rounded-lg px-1 py-2 text-xs font-semibold text-slate-300 transition-colors hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 focus-visible:outline-offset-2 sm:px-3"
               >
                 {t('nav.signIn')}
               </button>
               <button
                 onClick={() => openAuthModal('register')}
-                className="px-3.5 py-2 text-xs font-medium text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-all shadow-md shadow-emerald-500/20 active:scale-95 cursor-pointer whitespace-nowrap"
+                className="cursor-pointer whitespace-nowrap rounded-xl bg-emerald-400 px-3 py-2 text-xs font-medium text-slate-950 shadow-md shadow-emerald-500/20 transition-all hover:bg-emerald-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300 focus-visible:outline-offset-2 active:scale-95 sm:px-3.5"
               >
                 {t('nav.getStarted')}
               </button>

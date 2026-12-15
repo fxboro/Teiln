@@ -170,8 +170,7 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen bg-[#080b11] text-slate-100 flex flex-col relative selection:bg-emerald-500/20 selection:text-emerald-300">
-      {/* Original, minimalistic background vector graphic */}
+    <div className="app-shell min-h-screen text-slate-100 flex flex-col relative selection:bg-emerald-500/20 selection:text-emerald-300">
       <BackgroundGraphic />
 
       {/* Offline connectivity banner & cached data indicator */}

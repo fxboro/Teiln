@@ -109,7 +109,7 @@ Local Supabase (`supabase start`) is the default test backend. Staging is only f
 
 **Phase:** 1. **Depends on:** Step 0. Can overlap with Step 1. **Estimate:** 1 day, plus account setup.
 
-**Outcome:** `supabase/` is in the repo. `supabase start` boots a local stack. Staging and production projects exist in `eu-central-1`. No tables yet beyond the migration files you are about to add.
+**Outcome:** `supabase/` is in the repo. `supabase start` boots a local stack. Staging uses the existing Ireland project, and a separate production project exists in an EU region to be decided. No tables yet beyond the migration files you are about to add.
 
 **Touch:**
 
@@ -120,7 +120,7 @@ Local Supabase (`supabase start`) is the default test backend. Staging is only f
 
 **Do:**
 
-1. Create two Supabase projects, both Frankfurt (`eu-central-1`). Sign the Supabase DPA before production data exists; you can sign it now.
+1. Confirm the existing Ireland project is the intended staging project and create a separate production project in the chosen EU region. Sign the Supabase DPA before production data exists; you can sign it now.
 2. Install the Supabase CLI. Link local CLI to **staging** by default. Never `supabase link` production on a laptop without a written reason.
 3. Enable leaked-password protection and email confirmations on both projects. Custom SMTP is Step 16; the default mailer is acceptable until then for staging only.
 4. Auth redirect URLs: `http://localhost:5173`, `http://127.0.0.1:54321` (local), and later `https://teiln.app`. Do not add wildcard redirects.
@@ -277,6 +277,26 @@ Component:
 - The group create handler does not write `teiln_expenses` to `localStorage`. Spy on `localStorage.setItem` and fail if the key is `teiln_groups`, `teiln_expenses`, `teiln_settlements`, `teiln_messages`, `teiln_reactions`, `teiln_milestones`, `teiln_recurring_expenses`, or `teiln_settlement_requests`.
 
 **Exit gate:** the two-client integration test passes. Manual check on two browsers against `supabase start` matches the go-live item "two users see the same expenses". `localStorage` domain keys are gone.
+
+The local database-level collaboration test can be run separately from the unit suite.
+With the local stack already running and the Supabase CLI installed, use PowerShell:
+
+```powershell
+$status = supabase status --output-format json | ConvertFrom-Json
+$env:SUPABASE_TEST_URL = $status.API_URL
+$env:SUPABASE_TEST_ANON_KEY = $status.ANON_KEY
+$env:SUPABASE_TEST_SERVICE_ROLE_KEY = $status.SERVICE_ROLE_KEY
+try {
+  npm run test:integration
+} finally {
+  Remove-Item Env:SUPABASE_TEST_URL, Env:SUPABASE_TEST_ANON_KEY, Env:SUPABASE_TEST_SERVICE_ROLE_KEY -ErrorAction SilentlyContinue
+}
+```
+
+The test only accepts `http://127.0.0.1:54321`, creates and removes temporary
+users and groups, and uses the local service role solely for fixture setup and
+cleanup. Keep its credentials private and never point it at staging or production.
+This test exercises Supabase APIs and Realtime, not the current prototype UI.
 
 ---
 

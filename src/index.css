@@ -5,11 +5,17 @@
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --app-canvas: #080b11;
+    --app-canvas-top: #0b1220;
+    --app-glow-emerald: rgb(16 185 129 / 0.15);
+    --app-glow-blue: rgb(59 130 246 / 0.09);
+    --app-glow-cyan: rgb(34 211 238 / 0.06);
+    --in-oklab: ;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #080b11;
+    background-color: var(--app-canvas);
     color: #f1f5f9;
     -webkit-tap-highlight-color: transparent;
   }
@@ -23,6 +29,25 @@
   }
 }
 
+@supports (background: radial-gradient(circle in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
+.app-shell {
+  background-color: var(--app-canvas);
+}
+
+.app-background {
+  background-color: var(--app-canvas);
+  background-image:
+    radial-gradient(ellipse 64rem 42rem at 50% -2% var(--in-oklab), var(--app-glow-emerald) 0%, transparent 72%),
+    radial-gradient(ellipse 38rem 34rem at 96% 18% var(--in-oklab), var(--app-glow-blue) 0%, transparent 74%),
+    radial-gradient(ellipse 40rem 32rem at 4% 42% var(--in-oklab), var(--app-glow-cyan) 0%, transparent 72%),
+    linear-gradient(180deg, var(--app-canvas-top) 0%, var(--app-canvas) 44rem);
+}
+
 .auth-dialog:modal {
   overscroll-behavior: contain;
 }
@@ -32,6 +57,99 @@
   backdrop-filter: blur(8px);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+.navbar-menu {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.navbar-menu-inline {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.navbar-menu-trigger {
+  anchor-name: --navbar-menu-trigger;
+}
+
+.navbar-menu-popover[popover] {
+  position: fixed;
+  inset: auto;
+  inset-block-start: 3.25rem;
+  inset-block-start: anchor(--navbar-menu-trigger bottom);
+  inset-inline-end: 1rem;
+  inline-size: min(80dvw, 24rem);
+  max-inline-size: calc(100dvw - 2rem);
+  max-block-size: calc(100dvh - 6rem);
+  overflow: auto;
+  margin-block-start: 0.75rem;
+  padding: 0.5rem;
+  border: 1px solid rgb(30 41 59 / 0.9);
+  border-radius: 1rem;
+  background: #0f1422;
+  color: #f1f5f9;
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.6);
+}
+
+.navbar-measuring .navbar-menu-trigger {
+  display: none !important;
+}
+
+.navbar-measuring .navbar-menu {
+  position: static !important;
+  inset: auto !important;
+  display: flex !important;
+  width: max-content !important;
+  max-width: none !important;
+  block-size: auto !important;
+  max-block-size: none !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 0.25rem !important;
+  overflow: visible !important;
+  visibility: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+@media (forced-colors: active) {
+  .navbar-menu [aria-current='page'] {
+    outline: 1px solid LinkText;
+  }
+
+  .navbar-menu-popover[popover] {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .navbar-sign-in {
+    display: none;
+  }
+}
+
+@media (max-width: 340px) {
+  .navbar-brand-wordmark {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .app-background {
+    display: none;
+  }
 }
 
 /* Custom scrollbar */

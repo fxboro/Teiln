@@ -10,7 +10,8 @@ INSERT INTO auth.users (
 ) VALUES
   ('00000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'rls-a@example.test', '', now(), '{"provider":"email","providers":["email"]}', '{}', false),
   ('00000000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'rls-b@example.test', '', now(), '{"provider":"email","providers":["email"]}', '{}', false),
-  ('00000000-0000-4000-8000-000000000003', 'authenticated', 'authenticated', 'rls-c@example.test', '', now(), '{"provider":"email","providers":["email"]}', '{}', false);
+  ('00000000-0000-4000-8000-000000000003', 'authenticated', 'authenticated', 'rls-c@example.test', '', now(), '{"provider":"email","providers":["email"]}', '{}', false),
+  ('00000000-0000-4000-8000-000000000004', 'authenticated', 'authenticated', NULL, '', NULL, '{"provider":"anonymous","providers":["anonymous"]}', '{}', true);
 
 INSERT INTO public.groups (id, name, created_by, base_currency) VALUES
   ('10000000-0000-4000-8000-000000000001', 'Group A', '00000000-0000-4000-8000-000000000001', 'USD'),
@@ -135,6 +136,16 @@ SELECT throws_ok(
   '42501'::char(5),
   NULL::text,
   'invite token hashes are not readable by clients'
+);
+RESET ROLE;
+
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000004', true);
+SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000004","role":"authenticated","is_anonymous":true}', true);
+SET LOCAL ROLE authenticated;
+SELECT is(
+  (SELECT count(*) FROM public.expenses),
+  0::bigint,
+  'an anonymous user without membership cannot read group expenses'
 );
 RESET ROLE;
 
